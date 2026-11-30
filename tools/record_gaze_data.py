@@ -29,10 +29,7 @@ prepare_gdk_backend()
 
 import cv2
 import gi
-import mediapipe as mp
 import numpy as np
-from mediapipe.tasks import python as mpp
-from mediapipe.tasks.python import vision
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
@@ -40,6 +37,8 @@ from gi.repository import Gdk, GLib, Gtk
 
 import config
 from core.face_tracker import configured_camera_device
+from core.mp_compat import mp, vision
+from core.mp_compat import mp_python as mpp
 from core.gaze_features import extract_features
 from core.ipc import send_ipc_command
 from core.screens import current_layout

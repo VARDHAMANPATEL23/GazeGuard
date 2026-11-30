@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="256" height="256" viewBox="0 0 256 256">
+<defs>
+<linearGradient id="linear-pattern-0" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="256">
+<stop offset="0" stop-color="rgb(36%, 55%, 97%)" stop-opacity="1"/>
+<stop offset="1" stop-color="rgb(20%, 29%, 62%)" stop-opacity="1"/>
+</linearGradient>
+<radialGradient id="radial-pattern-0" gradientUnits="userSpaceOnUse" cx="128" cy="117.76" fx="128" fy="117.76" r="92.16">
+<stop offset="0.138889" stop-color="rgb(100%, 100%, 100%)" stop-opacity="0.3"/>
+<stop offset="1" stop-color="rgb(100%, 100%, 100%)" stop-opacity="0"/>
+</radialGradient>
+<clipPath id="clip-0">
+<path clip-rule="nonzero" d="M 72 76 L 184 76 L 184 159 L 72 159 Z M 72 76 "/>
+</clipPath>
+<clipPath id="clip-1">
+<path clip-rule="nonzero" d="M 51.199219 117.761719 C 89.601562 63.359375 166.398438 63.359375 204.800781 117.761719 C 166.398438 172.160156 89.601562 172.160156 51.199219 117.761719 Z M 51.199219 117.761719 "/>
+</clipPath>
+<radialGradient id="radial-pattern-1" gradientUnits="userSpaceOnUse" cx="128" cy="117.76" fx="128" fy="117.76" r="55.8144">
+<stop offset="0.259259" stop-color="rgb(12%, 18%, 40%)" stop-opacity="1"/>
+<stop offset="0.666667" stop-color="rgb(25%, 42%, 85%)" stop-opacity="0.95"/>
+<stop offset="1" stop-color="rgb(25%, 42%, 85%)" stop-opacity="0"/>
+</radialGradient>
+<clipPath id="clip-2">
+<path clip-rule="nonzero" d="M 110 100 L 146 100 L 146 136 L 110 136 Z M 110 100 "/>
+</clipPath>
+<clipPath id="clip-3">
+<path clip-rule="nonzero" d="M 51.199219 117.761719 C 89.601562 63.359375 166.398438 63.359375 204.800781 117.761719 C 166.398438 172.160156 89.601562 172.160156 51.199219 117.761719 Z M 51.199219 117.761719 "/>
+</clipPath>
+<clipPath id="clip-4">
+<path clip-rule="nonzero" d="M 116 104 L 127 104 L 127 116 L 116 116 Z M 116 104 "/>
+</clipPath>
+<clipPath id="clip-5">
+<path clip-rule="nonzero" d="M 51.199219 117.761719 C 89.601562 63.359375 166.398438 63.359375 204.800781 117.761719 C 166.398438 172.160156 89.601562 172.160156 51.199219 117.761719 Z M 51.199219 117.761719 "/>
+</clipPath>
+</defs>
+<path fill-rule="nonzero" fill="url(#linear-pattern-0)" stroke-width="6.4" stroke-linecap="butt" stroke-linejoin="miter" stroke="rgb(100%, 100%, 100%)" stroke-opacity="0.18" stroke-miterlimit="10" d="M 42.496094 20.480469 L 213.503906 20.480469 C 231.425781 20.480469 231.425781 20.480469 231.425781 38.398438 L 231.425781 133.121094 C 231.425781 199.679688 168.960938 225.28125 128 243.710938 C 87.039062 225.28125 24.574219 199.679688 24.574219 133.121094 L 24.574219 38.398438 C 24.574219 20.480469 24.574219 20.480469 42.496094 20.480469 Z M 42.496094 20.480469 "/>
+<path fill-rule="nonzero" fill="url(#radial-pattern-0)" d="M 220.160156 117.761719 C 220.160156 168.660156 178.898438 209.921875 128 209.921875 C 77.101562 209.921875 35.839844 168.660156 35.839844 117.761719 C 35.839844 66.863281 77.101562 25.601562 128 25.601562 C 178.898438 25.601562 220.160156 66.863281 220.160156 117.761719 "/>
+<path fill-rule="nonzero" fill="rgb(97%, 98%, 100%)" fill-opacity="1" d="M 51.199219 117.761719 C 89.601562 63.359375 166.398438 63.359375 204.800781 117.761719 C 166.398438 172.160156 89.601562 172.160156 51.199219 117.761719 Z M 51.199219 117.761719 "/>
+<g clip-path="url(#clip-0)">
+<g clip-path="url(#clip-1)">
+<path fill-rule="nonzero" fill="url(#radial-pattern-1)" d="M 183.8125 117.761719 C 183.8125 148.585938 158.824219 173.574219 128 173.574219 C 97.175781 173.574219 72.1875 148.585938 72.1875 117.761719 C 72.1875 86.933594 97.175781 61.945312 128 61.945312 C 158.824219 61.945312 183.8125 86.933594 183.8125 117.761719 "/>
+</g>
+</g>
+<g clip-path="url(#clip-2)">
+<g clip-path="url(#clip-3)">
+<path fill-rule="nonzero" fill="rgb(6%, 8%, 16%)" fill-opacity="1" d="M 145.363281 117.761719 C 145.363281 127.351562 137.589844 135.125 128 135.125 C 118.410156 135.125 110.636719 127.351562 110.636719 117.761719 C 110.636719 108.167969 118.410156 100.394531 128 100.394531 C 137.589844 100.394531 145.363281 108.167969 145.363281 117.761719 "/>
+</g>
+</g>
+<g clip-path="url(#clip-4)">
+<g clip-path="url(#clip-5)">
+<path fill-rule="nonzero" fill="rgb(100%, 100%, 100%)" fill-opacity="0.9" d="M 126.757812 110.316406 C 126.757812 117.484375 116.011719 117.484375 116.011719 110.316406 C 116.011719 103.152344 126.757812 103.152344 126.757812 110.316406 "/>
+</g>
+</g>
+<path fill="none" stroke-width="5.632" stroke-linecap="butt" stroke-linejoin="miter" stroke="rgb(8%, 12%, 30%)" stroke-opacity="0.9" stroke-miterlimit="10" d="M 51.199219 117.761719 C 89.601562 63.359375 166.398438 63.359375 204.800781 117.761719 C 166.398438 172.160156 89.601562 172.160156 51.199219 117.761719 Z M 51.199219 117.761719 "/>
+</svg>

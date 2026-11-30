@@ -1,5 +1,7 @@
 # GazeGuard 👁️🛡️
 
+<p align="center"><img src="docs/images/gazeguard-icon.png" alt="GazeGuard icon" width="112"></p>
+
 > **Foveated privacy for your desktop — like eye-tracked foveated rendering in
 > VR headsets, but with an ordinary webcam and for privacy instead of speed.**
 > _You see what you are looking at. Everyone else sees a blur._
@@ -12,6 +14,24 @@ and a **blurred periphery** across every window, the top bar, calendar and
 icons, on every monitor. Bystanders see only blur; you read normally.
 
 Everything runs locally. No camera frames are stored or sent anywhere.
+
+## Screenshots
+
+| Without GazeGuard | With GazeGuard — sharp only where you look |
+| :---: | :---: |
+| ![Document without GazeGuard](docs/images/01-before.png) | ![Foveated blur with a sharp circle at the gaze point](docs/images/02-after.png) |
+
+| Bystander detected | Small vs. large clear zone |
+| :---: | :---: |
+| ![Bystander shield: everything blurred with a warning banner](docs/images/03-bystander.png) | ![Small sharp circle](docs/images/04-circle-small.png) ![Large sharp circle](docs/images/05-circle-large.png) |
+
+| Dark-mask fallback (no extension) | Settings → Clear Zone | Calibration (head-motion step) |
+| :---: | :---: | :---: |
+| ![Dark mask style](docs/images/06-dark-mask.png) | ![Settings window, Clear Zone tab](docs/images/07-settings.png) | ![Calibration screen](docs/images/08-calibration.png) |
+
+_All screenshots are generated automatically by `tools/make_screenshots.sh` in a
+hidden GNOME Shell session with made-up data; the calibration shot uses
+simulated eyes._
 
 ---
 
@@ -252,6 +272,8 @@ OverlayManager:  blur style → D-Bus → GNOME Shell extension (blur + sharp fo
 | `tools/record_gaze_data.py`, `tools/analyze_gaze_data.py`             | Real-eye diagnostics recording and analysis                                    |
 | `tools/model_selection_study.py`                                      | Compare model variants on saved calibration data                               |
 | `tools/evaluate_mapping.py`                                           | Accuracy comparison on a synthetic user with a real-world desk layout          |
+| `tools/make_screenshots.sh`, `tools/make_icon.py`                     | README / store screenshots (hidden GNOME Shell) and the icon                   |
+| `core/mp_compat.py`                                                   | Imports MediaPipe without its audio stack (no PortAudio)                       |
 
 ### Why XWayland for the dark-mask fallback?
 

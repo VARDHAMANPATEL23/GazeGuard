@@ -273,7 +273,9 @@ class OverlayManager:
             elif self._visible:
                 for o in self.overlays:
                     o.hide()
-                self._visible = False
+            # Reset so the next sync shows the new style's surfaces (previously a
+            # blur -> mask switch left _visible=True and the mask never appeared).
+            self._visible = False
             self.style = style
             self._last_sent = None
             print(f"GazeGuard overlay style: {style}"

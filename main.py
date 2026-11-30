@@ -85,6 +85,15 @@ def main(argv=None):
                 print("Calibration was not completed. Exiting.")
                 return 1
 
+    from gi.repository import Gdk
+
+    Gtk.init_check()  # opens the display (PyGObject may report success even without one)
+    if Gdk.Display.get_default() is None:
+        hint = " or set GAZEGUARD_BACKEND=wayland" if BACKEND == "x11" else ""
+        print(f"GazeGuard: cannot open the display (GDK backend '{BACKEND}'). "
+              f"Run it inside a graphical session{hint}.")
+        return 1
+
     from core.gaze_engine import GazeEngine
     from overlay.overlay_window import OverlayManager
 

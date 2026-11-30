@@ -610,9 +610,23 @@ class SettingsWindow(Gtk.ApplicationWindow):
         subprocess.Popen([sys.executable, str(config.BASE_DIR / rel_path)], start_new_session=True)
 
 
+TABS = ["camera", "clear-zone", "privacy", "modes", "profile", "hotkeys"]
+
+
 def main():
+    import argparse
+
+    ap = argparse.ArgumentParser(description="GazeGuard settings")
+    ap.add_argument("--tab", choices=TABS, default="camera", help="tab to open")
+    args = ap.parse_args()
+
+    def activate(a):
+        win = SettingsWindow(application=a)
+        win.notebook.set_current_page(TABS.index(args.tab))
+        win.present()
+
     app = Gtk.Application(application_id="com.gazeguard.settings")
-    app.connect("activate", lambda a: SettingsWindow(application=a).present())
+    app.connect("activate", activate)
     app.run([sys.argv[0]])
 
 

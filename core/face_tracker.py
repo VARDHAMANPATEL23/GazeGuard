@@ -14,12 +14,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import cv2
-import mediapipe as mp
-from mediapipe.tasks import python as mp_python
-from mediapipe.tasks.python import vision
 
 sys.path.append(str(Path(__file__).parent.parent))
 import config
+from core.mp_compat import mp, mp_python, vision
 from core.gaze_features import BlinkDetector, extract_features, face_width_px
 from utils.camera import open_camera, release_camera
 
