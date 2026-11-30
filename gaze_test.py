@@ -1,37 +1,56 @@
+#!/usr/bin/env python3
 """
-Phase 3 smoke test — run this after calibration to verify get_gaze_point() works.
-Press Ctrl+C to stop.
+Live gaze diagnostics (no overlay). Streams the engine state, the predicted
+gaze point and which monitor it falls on. Ctrl+C to stop.
+
+    venv/bin/python gaze_test.py [seconds]
 """
-import time
+
 import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+from core.session_detector import prepare_gdk_backend
+
+prepare_gdk_backend()
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gtk
+
 from core.gaze_engine import GazeEngine
+from core.screens import current_layout
+
 
 def main():
-    print("Starting GazeEngine... (Ctrl+C to stop)")
-    engine = GazeEngine(smoothing_level="medium")
+    Gtk.init()
+    layout = current_layout()
+    print("Monitors:", ", ".join(f"{m.connector} {m.width}x{m.height}+{m.x}+{m.y}" for m in layout.monitors))
+    engine = GazeEngine(layout=layout)
+    if engine.profile_error:
+        print("Profile:", engine.profile_error)
     engine.start()
-
-    time.sleep(2)  # Let pipeline warm up
-
-    print("Streaming gaze coordinates:")
+    end = time.monotonic() + (float(sys.argv[1]) if len(sys.argv) > 1 else 1e9)
     try:
-        while True:
-            pt = engine.get_gaze_point()
-            multi = engine.is_multi_face()
-            faces = engine.face_count()
-
-            if pt:
-                label = "MULTI-FACE ALERT" if multi else f"Gaze: ({pt[0]:4d}, {pt[1]:4d})"
-                print(f"\r{label}  | Faces: {faces}   ", end="", flush=True)
+        while time.monotonic() < end:
+            s = engine.snapshot()
+            if s.gaze:
+                m = layout.monitor_at(*s.gaze)
+                where = m.connector if m else "off-screen"
+                g = f"({s.gaze[0]:6.0f}, {s.gaze[1]:6.0f}) on {where:8s}"
             else:
-                print(f"\r[No face detected]                  ", end="", flush=True)
-            
-            time.sleep(1/30)
+                g = "—"
+            print(f"\r{s.status:11s} gaze {g:34s} faces {s.face_count}  {s.fps:4.1f} fps"
+                  f"{'  READING' if s.reading else ''}     ", end="", flush=True)
+            time.sleep(0.1)
     except KeyboardInterrupt:
-        print("\nStopping...")
+        pass
     finally:
+        print()
         engine.stop()
-        print("Done.")
+
 
 if __name__ == "__main__":
     main()

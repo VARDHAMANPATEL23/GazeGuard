@@ -1,0 +1,8 @@
+{
+  "uuid": "gazeguard@vardhamanpatel23.github.io",
+  "name": "GazeGuard",
+  "description": "Foveated privacy blur for your desktop. Blurs every window and the top bar, and keeps a sharp circle only where you are looking - the eye-tracked foveated rendering idea from VR headsets, used for privacy against shoulder surfing.\n\nThis extension only draws the blur. Eye tracking is done by the GazeGuard app (webcam based, runs locally, nothing leaves your computer), which you install separately from the project homepage. Without the app running, the extension does nothing.",
+  "shell-version": ["50"],
+  "url": "https://github.com/VARDHAMANPATEL23/GazeGuard",
+  "version-name": "1.0"
+}

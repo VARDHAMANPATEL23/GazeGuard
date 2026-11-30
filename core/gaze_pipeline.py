@@ -1,177 +1,160 @@
-import os
-import queue
+"""
+Camera thread: FaceTracker → Observation → engine callback.
+
+Resilient to camera loss: after repeated read failures the camera is released,
+the engine is told (screen gets secured) and a reconnect is attempted every
+5 seconds.
+"""
+
 import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
 
-import cv2
-import mediapipe as mp
-import numpy as np
-from mediapipe.tasks import python
-from mediapipe.tasks.python import vision
-
 sys.path.append(str(Path(__file__).parent.parent))
-import config
-from utils.camera import open_camera, release_camera
+from core.face_tracker import CameraError, FaceTracker
+from core.power import on_battery
+
+RECONNECT_SECONDS = 5.0
+MAX_FPS = 30.0
+BATTERY_FPS = 15.0
 
 
-def _send_notification(title, message):
-    """Send desktop notification via notify-send if available."""
+def send_notification(title, message, urgency="normal"):
+    import os
+
+    if os.environ.get("GAZEGUARD_NO_NOTIFY"):
+        return
     try:
         subprocess.Popen(
-            ["notify-send", "-u", "critical", "-a", "GazeGuard", title, message]
+            ["notify-send", "-u", urgency, "-a", "GazeGuard", title, message],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
-    except Exception:
+    except OSError:
         pass
 
 
 class GazePipeline:
-    """
-    Camera Thread: reads frames, runs MediaPipe, extracts iris vectors,
-    and pushes (raw_gaze, face_count) to a queue at ~30fps.
-    Includes disconnect resilience with automatic 5-second reconnect retries.
-    """
-
-    def __init__(self, calibration_manager, device_node="/dev/video0"):
-        self.manager = calibration_manager
-        self.device_node = device_node
-        self.output_queue = queue.Queue(maxsize=5)  # cap to avoid stale frames
-        self.camera_connected = True
+    def __init__(self, device, on_observation, on_camera_state, tracker=None):
+        self.device = device
+        self.on_observation = on_observation
+        self.on_camera_state = on_camera_state
+        self.tracker = tracker or FaceTracker(device, num_faces=2)
         self._running = False
         self._thread = None
-        self.cap = None
+        self.fps = 0.0
+        self.paused = False  # camera released (calibration running / GazeGuard paused)
+        self.max_fps = MAX_FPS
+        self.battery_fps = BATTERY_FPS
+        self.on_battery = False
+
+    def set_paused(self, paused: bool):
+        """Release the camera (other apps, calibration, zero power) or take it back."""
+        self.paused = bool(paused)
+
+    def target_fps(self):
+        self.on_battery = on_battery()
+        return self.battery_fps if self.on_battery else self.max_fps
 
     def start(self):
-        model_path = str(config.BASE_DIR / "face_landmarker.task")
-        base_options = python.BaseOptions(model_asset_path=model_path)
-        options = vision.FaceLandmarkerOptions(
-            base_options=base_options,
-            output_face_blendshapes=False,
-            output_facial_transformation_matrixes=False,
-            num_faces=2,  # detect up to 2 faces for multi-face security
-        )
-        self.detector = vision.FaceLandmarker.create_from_options(options)
-
-        self.cap = open_camera(self.device_node)
-        if not self.cap.isOpened():
-            self.camera_connected = False
-            print(
-                f"Warning: Camera {self.device_node} not available at startup. Will retry..."
-            )
-        else:
-            self.camera_connected = True
-
         self._running = True
-        self._thread = threading.Thread(target=self._loop, daemon=True)
-        self._thread.name = "GazePipelineThread"
+        self._thread = threading.Thread(target=self._loop, daemon=True, name="GazePipeline")
         self._thread.start()
-
-    def _loop(self):
-        consecutive_failures = 0
-
-        while self._running:
-            # Handle disconnected camera state
-            if not self.camera_connected or self.cap is None or not self.cap.isOpened():
-                self._handle_reconnect()
-                continue
-
-            ret, frame = self.cap.read()
-            if not ret or frame is None:
-                consecutive_failures += 1
-                if consecutive_failures >= 5:
-                    print(
-                        f"Camera read failed {consecutive_failures} times. Disconnecting..."
-                    )
-                    self._handle_disconnect()
-                else:
-                    time.sleep(0.03)
-                continue
-
-            consecutive_failures = 0
-
-            # Optimize resolution for low CPU footprint (scale down if > 640w)
-            h, w = frame.shape[:2]
-            if w > 640:
-                scale = 640.0 / w
-                frame = cv2.resize(
-                    frame, (640, int(h * scale)), interpolation=cv2.INTER_AREA
-                )
-
-            frame = cv2.flip(frame, 1)
-            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-            mp_img = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
-            result = self.detector.detect(mp_img)
-
-            face_count = len(result.face_landmarks)
-
-            if face_count >= 1:
-                vec = self.manager.extract_normalized_vector(result.face_landmarks[0])
-                if vec:
-                    raw_gaze = self.manager.predict(vec)
-                    self._push_output(raw_gaze, face_count)
-                else:
-                    self._push_output(None, face_count)
-            else:
-                # No face detected — signal absence for Boss Mode
-                self._push_output(None, 0)
-
-    def _push_output(self, raw_gaze, face_count):
-        try:
-            self.output_queue.put_nowait((raw_gaze, face_count))
-        except queue.Full:
-            try:
-                self.output_queue.get_nowait()
-            except queue.Empty:
-                pass
-            try:
-                self.output_queue.put_nowait((raw_gaze, face_count))
-            except queue.Full:
-                pass
-
-    def _handle_disconnect(self):
-        self.camera_connected = False
-        if self.cap:
-            release_camera(self.cap)
-            self.cap = None
-
-        _send_notification(
-            "GazeGuard: Camera Disconnected",
-            "Camera feed lost. Screen secured. Retrying every 5 seconds...",
-        )
-        self._push_output(None, -1)  # face_count = -1 signals camera error
-
-    def _handle_reconnect(self):
-        """Periodically retry opening camera every 5 seconds."""
-        time.sleep(5.0)
-        if not self._running:
-            return
-
-        print(f"Attempting to reconnect camera {self.device_node}...")
-        try:
-            new_cap = open_camera(self.device_node)
-            if new_cap.isOpened():
-                # Verify read
-                ret, _ = new_cap.read()
-                if ret:
-                    self.cap = new_cap
-                    self.camera_connected = True
-                    print(f"Camera {self.device_node} reconnected successfully!")
-                    _send_notification(
-                        "GazeGuard: Camera Reconnected",
-                        "Camera feed restored. Resuming gaze tracking.",
-                    )
-                    return
-            release_camera(new_cap)
-        except Exception as e:
-            print(f"Reconnect error: {e}")
 
     def stop(self):
         self._running = False
         if self._thread and self._thread.is_alive():
-            self._thread.join(timeout=2.0)
-        if hasattr(self, "cap") and self.cap:
-            release_camera(self.cap)
-        if hasattr(self, "detector"):
-            self.detector.close()
+            self._thread.join(timeout=3.0)
+        self.tracker.close()
+
+    # ------------------------------------------------------------------
+    def _open(self, announce_failure):
+        try:
+            self.tracker.open()
+            self.on_camera_state(True)
+            return True
+        except CameraError as e:
+            if announce_failure:
+                print(f"GazeGuard: {e}. Retrying every {RECONNECT_SECONDS:.0f}s...")
+            self.on_camera_state(False)
+            return False
+
+    def _sleep(self, seconds):
+        end = time.monotonic() + seconds
+        while self._running and time.monotonic() < end:
+            time.sleep(0.1)
+
+    def _loop(self):
+        was_connected = self._open(announce_failure=True)
+        if not was_connected:
+            send_notification("GazeGuard: Camera unavailable",
+                              "Screen secured. Retrying every 5 seconds...", "critical")
+        failures = 0
+        frame_times = []
+        last_read = 0.0
+        resume_pending = False
+        while self._running:
+            if self.paused:
+                if self.tracker.is_open():
+                    self.tracker.close_camera()
+                    self.on_camera_state(None)  # paused, not lost
+                    frame_times.clear()
+                    self.fps = 0.0
+                resume_pending = True
+                time.sleep(0.1)
+                continue
+            if resume_pending and not self.tracker.is_open():
+                # Back from a pause: reopen right away (retry briefly while another
+                # process, e.g. the calibration wizard, finishes releasing the camera).
+                for _ in range(15):
+                    if not self._running or self.paused or self._open(announce_failure=False):
+                        break
+                    time.sleep(0.4)
+                resume_pending = False
+                last_read = 0.0
+                continue
+            if not self.tracker.is_open():
+                self._sleep(RECONNECT_SECONDS)
+                if self._running and self._open(announce_failure=False):
+                    print("GazeGuard: camera reconnected.")
+                    send_notification("GazeGuard: Camera reconnected", "Resuming gaze tracking.")
+                    failures = 0
+                continue
+
+            t_start = time.monotonic()
+            min_dt = 1.0 / self.target_fps()
+            # When throttled (battery), frames queue in the driver while we sleep:
+            # drop one so we always analyse a fresh frame (no added latency).
+            if last_read and t_start - last_read > 1.5 / 30.0:
+                try:
+                    self.tracker.cap.grab()
+                except Exception:
+                    pass
+            last_read = time.monotonic()
+            try:
+                obs = self.tracker.read()
+            except Exception as e:  # MediaPipe / OpenCV runtime errors
+                print(f"GazeGuard: frame processing error: {e}")
+                obs = None
+            if obs is None:
+                failures += 1
+                if failures >= 10:
+                    print("GazeGuard: camera stopped delivering frames; securing screen.")
+                    self.tracker.close_camera()
+                    self.on_camera_state(False)
+                    send_notification("GazeGuard: Camera disconnected",
+                                      "Screen secured. Retrying every 5 seconds...", "critical")
+                else:
+                    time.sleep(0.03)
+                continue
+            failures = 0
+            self.on_observation(obs)
+
+            frame_times.append(obs.timestamp)
+            if len(frame_times) > 30:
+                frame_times.pop(0)
+                self.fps = (len(frame_times) - 1) / max(frame_times[-1] - frame_times[0], 1e-6)
+            elapsed = time.monotonic() - t_start
+            if elapsed < min_dt:
+                time.sleep(min_dt - elapsed)

@@ -23,22 +23,30 @@ wheels/
 *.egg-info/
 .installed.cfg
 *.egg
+# Packed GNOME Shell extension (uploaded to extensions.gnome.org, not committed)
+*.shell-extension.zip
 
 # Virtual environments
 venv/
 env/
 ENV/
-.env
 .venv/
 
-# Unit test / coverage reports
+# Secrets / local environment
+.env
+.env.*
+
+# Unit test / coverage reports / tool caches
 .pytest_cache/
 .coverage
 htmlcov/
+.mypy_cache/
+.ruff_cache/
 
 # Editor and OS files
 .vscode/
 .idea/
+.zed/
 *.swp
 *.swo
 *~
@@ -47,7 +55,12 @@ htmlcov/
 # Logs
 *.log
 
-# Project documentation, progress tracking & phase reports
+# Personal gaze data: calibration profiles and diagnostics recordings contain
+# measurements of the user's face. They belong in ~/.config/gazeguard, never in git.
+profiles/
+*.npz
+
+# Project documentation, progress tracking & phase reports (kept locally)
 reports/
 PROGRESS.md
 PROGRESS-Changes.md
@@ -55,3 +68,13 @@ INSTRUCTION.md
 PROJECT.md
 PROJECT(NewChanges).md
 Valve Repo analysis.md
+
+# Local AI-agent context and settings (not project files)
+.claude/
+skills/
+# >>> agy-memory-bridge: local agent context (not project files) >>>
+.agents/
+AGENTS.md
+CLAUDE.md
+GEMINI.md
+# <<< agy-memory-bridge <<<

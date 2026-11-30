@@ -22,10 +22,12 @@ echo "Detected Python: $PY_VER"
 echo "Checking system package prerequisites..."
 PACKAGES_TO_CHECK=(
     "python3-gi"
+    "python3-gi-cairo"
     "gir1.2-gtk-4.0"
     "gir1.2-gtk-3.0"
     "gir1.2-ayatanaappindicator3-0.1"
-    "libgirepository1.0-dev"
+    "libx11-6"
+    "libxext6"
 )
 
 MISSING_PKGS=()
@@ -62,7 +64,13 @@ if [ ! -f "$MODEL_FILE" ]; then
 fi
 echo "Face Landmarker model verified."
 
-# 6. Install desktop launcher
+# 6. GNOME Shell extension: system-wide foveated blur (windows + top bar)
+if command -v gnome-extensions &> /dev/null; then
+    echo "Installing the GazeGuard GNOME Shell extension (system-wide blur)..."
+    venv/bin/python ctl.py extension install || echo "Note: extension install failed; the dark-mask overlay will be used."
+fi
+
+# 7. Install desktop launcher
 DESKTOP_DIR="$HOME/.local/share/applications"
 mkdir -p "$DESKTOP_DIR"
 DESKTOP_FILE="$DESKTOP_DIR/gazeguard.desktop"
@@ -85,9 +93,18 @@ EOF
 chmod +x "$DESKTOP_FILE"
 echo "Desktop shortcut installed to: $DESKTOP_FILE"
 
+if [ -z "${DISPLAY:-}" ]; then
+    echo "Note: no XWayland DISPLAY found. The overlay will fall back to native Wayland"
+    echo "      windows, which GNOME may stack below other apps."
+fi
+
 echo "=========================================="
 echo " Installation Complete!                   "
 echo " To start GazeGuard:                      "
 echo "   ./venv/bin/python main.py              "
+echo " Log out and back in once so GNOME loads   "
+echo " the blur extension (Wayland requirement). "
+echo " Optional global shortcuts (GNOME):       "
+echo "   ./venv/bin/python ctl.py hotkeys install"
 echo " Or launch GazeGuard from your GNOME app menu."
 echo "=========================================="

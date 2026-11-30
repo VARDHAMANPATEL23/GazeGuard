@@ -167,7 +167,9 @@ class BossModeController:
             self.resume_start_time = 0.0
 
     def _trigger_notification(self, message):
-        if not self.notify:
+        import os
+
+        if not self.notify or os.environ.get("GAZEGUARD_NO_NOTIFY"):
             return
         try:
             subprocess.Popen(

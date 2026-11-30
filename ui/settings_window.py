@@ -1,6 +1,6 @@
 """
 Settings UI for GazeGuard.
-Full GTK4 user-facing control surface with tabs for Camera, Focus, Blur, Modes, Profile, and Hotkeys.
+GTK4 control surface: Camera, Clear Zone, Privacy, Modes, Profile and Hotkeys tabs.
 """
 
 import json
@@ -15,8 +15,9 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GLib, Gtk
 
-sys.path.append(str(Path(__file__).parent.parent))
+sys.path.insert(0, str(Path(__file__).parent.parent))
 import config
+from core.ipc import send_ipc_command
 from core.settings_manager import DEFAULT_SETTINGS, load_settings, save_settings
 from utils.camera import get_real_cameras
 
@@ -130,587 +131,489 @@ notebook > header > tabs > tab:checked {
 """
 
 
+
+def _label(text, css=None, xalign_start=True, wrap=False):
+    lbl = Gtk.Label(label=text)
+    if css:
+        lbl.add_css_class(css)
+    if xalign_start:
+        lbl.set_halign(Gtk.Align.START)
+        lbl.set_xalign(0)
+    if wrap:
+        lbl.set_wrap(True)
+    return lbl
+
+
+def _page(title, desc):
+    page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+    page.add_css_class("tab-content")
+    page.append(_label(title, "section-title"))
+    page.append(_label(desc, "section-desc", wrap=True))
+    scroller = Gtk.ScrolledWindow()
+    scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    scroller.set_child(page)
+    return scroller, page
+
+
+def _card(vertical=True):
+    c = Gtk.Box(orientation=Gtk.Orientation.VERTICAL if vertical else Gtk.Orientation.HORIZONTAL,
+                spacing=12)
+    c.add_css_class("card")
+    return c
+
+
+def _row(label, widget, hint=None):
+    row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
+    info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+    info.append(_label(label, "control-label"))
+    if hint:
+        info.append(_label(hint, "hint-label", wrap=True))
+    info.set_hexpand(True)
+    row.append(info)
+    widget.set_valign(Gtk.Align.CENTER)
+    row.append(widget)
+    return row
+
+
+def _dropdown(options, current_key):
+    keys = [k for k, _ in options]
+    dd = Gtk.DropDown.new_from_strings([t for _, t in options])
+    dd.set_selected(keys.index(current_key) if current_key in keys else 0)
+    dd._keys = keys
+    return dd
+
+
+def _dd_value(dd):
+    i = dd.get_selected()
+    return dd._keys[i] if 0 <= i < len(dd._keys) else dd._keys[0]
+
+
+def _switch(active):
+    sw = Gtk.Switch()
+    sw.set_active(bool(active))
+    return sw
+
+
 class SettingsWindow(Gtk.ApplicationWindow):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.set_title("GazeGuard — Settings")
-        self.set_default_size(780, 640)
-
-        # Apply CSS
+        self.set_default_size(820, 700)
         provider = Gtk.CssProvider()
         provider.load_from_data(CSS)
         Gtk.StyleContext.add_provider_for_display(
-            Gdk.Display.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
-        )
+            Gdk.Display.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
         self.settings = load_settings()
-
-        main_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        main_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.set_child(main_box)
-
-        # Notebook (Tabs)
         self.notebook = Gtk.Notebook()
         self.notebook.set_vexpand(True)
         main_box.append(self.notebook)
 
-        # Build tabs
         self._build_camera_tab()
         self._build_focus_tab()
-        self._build_blur_tab()
+        self._build_privacy_tab()
         self._build_modes_tab()
         self._build_profile_tab()
         self._build_hotkeys_tab()
-
-        # Bottom action bar
         self._build_bottom_bar(main_box)
 
-    # ── Camera Tab ────────────────────────────────────────────────────────────
+    # ── Camera ────────────────────────────────────────────────────────────
     def _build_camera_tab(self):
-        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
-        page.add_css_class("tab-content")
-
-        title = Gtk.Label(label="Camera & Positioning")
-        title.add_css_class("section-title")
-        title.set_halign(Gtk.Align.START)
-        page.append(title)
-
-        desc = Gtk.Label(
-            label="Configure your webcam device and position relative to your monitor."
-        )
-        desc.add_css_class("section-desc")
-        desc.set_halign(Gtk.Align.START)
-        page.append(desc)
-
-        # Device card
-        dev_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        dev_card.add_css_class("card")
-
-        dev_lbl = Gtk.Label(label="Webcam Capture Device:")
-        dev_lbl.add_css_class("control-label")
-        dev_lbl.set_halign(Gtk.Align.START)
-        dev_card.append(dev_lbl)
-
+        scroller, page = _page("Camera & Calibration",
+                               "Choose the webcam and (re)calibrate. Calibration covers every "
+                               "connected monitor.")
+        card = _card()
         self.cameras = get_real_cameras()
-        cam_names = [c["display"] for c in self.cameras]
-        self.cam_dropdown = Gtk.DropDown.new_from_strings(cam_names)
+        opts = [("", "Automatic (from Camera Setup, else /dev/video0)")]
+        opts += [(c["node"], c["display"]) for c in self.cameras]
+        self.cam_dropdown = _dropdown(opts, self.settings["camera"].get("device", ""))
+        card.append(_row("Webcam", self.cam_dropdown))
+        self.fps_switch = _switch(self.settings["camera"].get("full_frame_rate", True))
+        card.append(_row("Keep the camera at full frame rate", self.fps_switch,
+                         "Stops the webcam halving its frame rate in dim light (30 instead of "
+                         "15 fps = half the delay). Restored when GazeGuard releases the camera."))
+        page.append(card)
 
-        # Select currently saved device
-        current_dev = self.settings.get("camera", {}).get("device", "/dev/video0")
-        for i, c in enumerate(self.cameras):
-            if c["node"] == current_dev:
-                self.cam_dropdown.set_selected(i)
-                break
-        dev_card.append(self.cam_dropdown)
-        page.append(dev_card)
+        card = _card()
+        self.arr_dropdown = _dropdown(self._arrangement_options(),
+                                      self.settings["calibration"].get("arrangement", "auto"))
+        card.append(_row("Where are your monitors physically?", self.arr_dropdown,
+                         "GazeGuard tracks your eyes in physical space, which may differ from "
+                         "GNOME's display settings (e.g. a monitor on your left that is configured "
+                         "on the right). Auto-detect figures it out from your eye movements during "
+                         "calibration. Changing this requires recalibrating."))
+        page.append(card)
 
-        # Calibration & Position Actions Card
-        pos_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        pos_card.add_css_class("card")
+        card = _card()
+        card.append(_label("Calibration", "control-label"))
+        btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        for text, css, script in (
+            ("Full calibration (recommended)", "btn-primary", "ui/continuous_calibration_ui.py"),
+            ("Quick grid calibration", "btn-secondary", "ui/calibration_ui.py"),
+            ("Camera setup screen", "btn-secondary", "ui/setup_screen.py"),
+        ):
+            b = Gtk.Button(label=text)
+            b.add_css_class(css)
+            b.connect("clicked", lambda _b, s=script: self._launch_script(s))
+            btns.append(b)
+        card.append(btns)
+        card.append(_label("Recalibrate after changing your seating position, the camera, or "
+                           "the monitor arrangement.", "hint-label", wrap=True))
+        page.append(card)
+        self.notebook.append_page(scroller, Gtk.Label(label="Camera"))
 
-        pos_title = Gtk.Label(label="Calibration & Physical Alignment:")
-        pos_title.add_css_class("control-label")
-        pos_title.set_halign(Gtk.Align.START)
-        pos_card.append(pos_title)
+    def _arrangement_options(self):
+        from itertools import permutations
 
-        btn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        from core.screens import current_layout
 
-        setup_btn = Gtk.Button(label="Open Camera Setup Screen")
-        setup_btn.add_css_class("btn-secondary")
-        setup_btn.connect(
-            "clicked", lambda b: self._launch_script("ui/setup_screen.py")
-        )
-        btn_box.append(setup_btn)
+        opts = [("auto", "Auto-detect from my eye movements (recommended)"),
+                ("display", "Same as GNOME display settings")]
+        names = [m.connector for m in current_layout().monitors]
+        if 2 <= len(names) <= 3:
+            for perm in permutations(names):
+                opts.append((f"x:{','.join(perm)}", "Left to right: " + "  |  ".join(perm)))
+            for perm in permutations(names):
+                opts.append((f"y:{','.join(perm)}", "Top to bottom: " + "  /  ".join(perm)))
+        cur = self.settings["calibration"].get("arrangement", "auto")
+        if cur not in [k for k, _ in opts]:
+            opts.append((cur, f"Custom: {cur}"))
+        return opts
 
-        cont_cal_btn = Gtk.Button(label="Continuous Calibration (Recommended)")
-        cont_cal_btn.add_css_class("btn-primary")
-        cont_cal_btn.connect(
-            "clicked", lambda b: self._launch_script("ui/continuous_calibration_ui.py")
-        )
-        btn_box.append(cont_cal_btn)
-
-        grid_cal_btn = Gtk.Button(label="Grid Calibration")
-        grid_cal_btn.add_css_class("btn-secondary")
-        grid_cal_btn.connect(
-            "clicked", lambda b: self._launch_script("ui/calibration_ui.py")
-        )
-        btn_box.append(grid_cal_btn)
-
-        pos_card.append(btn_box)
-        page.append(pos_card)
-
-        self.notebook.append_page(page, Gtk.Label(label="Camera"))
-
-    # ── Focus Tab ─────────────────────────────────────────────────────────────
+    # ── Focus ─────────────────────────────────────────────────────────────
     def _build_focus_tab(self):
-        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
-        page.add_css_class("tab-content")
+        scroller, page = _page("Clear Zone",
+                               "The area around your gaze that stays readable. Everything else "
+                               "on every monitor is masked.")
+        f = self.settings["focus"]
+        card = _card()
+        self.style_dropdown = _dropdown(
+            [("blur", "System-wide blur, sharp where you look (GNOME extension)"),
+             ("mask", "Dark mask (works without the extension)")],
+            self.settings["overlay"].get("style", "blur"))
+        card.append(_row("Overlay style", self.style_dropdown,
+                         "Blur covers every window and the top bar. Needs the GazeGuard GNOME "
+                         "extension (ctl.py extension install, then log in again)."))
+        self.inner_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 40, 500, 5)
+        self.inner_scale.set_value(float(f.get("inner_radius", 150)))
+        self.inner_scale.set_size_request(260, -1)
+        card.append(_row("Sharp radius (px)", self.inner_scale,
+                         "Fully sharp area around your gaze (used when automatic sizing is off)."))
+        self.fade_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 400, 5)
+        self.fade_scale.set_value(float(f.get("fade", 90)))
+        self.fade_scale.set_size_request(260, -1)
+        card.append(_row("Fade width (px)", self.fade_scale,
+                         "Soft ring between sharp and fully blurred - like foveated rendering."))
+        page.append(card)
 
-        title = Gtk.Label(label="Foveated Focus Region")
-        title.add_css_class("section-title")
-        title.set_halign(Gtk.Align.START)
-        page.append(title)
+        card = _card()
+        card.append(_label("Shape (dark-mask style) and automatic sizing", "control-label"))
+        self.shape_dropdown = _dropdown([("circle", "Circle"), ("rectangle", "Rounded rectangle")],
+                                        f.get("shape", "circle"))
+        card.append(_row("Shape", self.shape_dropdown))
+        self.zone_dropdown = _dropdown(
+            [("large_soft", "Soft edge (recommended)"), ("small_sharp", "Sharp edge")],
+            f.get("zone_mode", config.DEFAULT_ZONE_MODE))
+        card.append(_row("Edge", self.zone_dropdown))
 
-        desc = Gtk.Label(
-            label="Control the shape and radius of the unblurred clear window following your gaze."
-        )
-        desc.add_css_class("section-desc")
-        desc.set_halign(Gtk.Align.START)
-        page.append(desc)
+        self.auto_size_switch = _switch(f.get("auto_size", True))
+        rec = self._recommended_size()
+        hint = (f"Uses your measured calibration accuracy (currently {rec}px)."
+                if rec else "Available after calibration.")
+        card.append(_row("Size automatically from calibration accuracy", self.auto_size_switch, hint))
 
-        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
-        card.add_css_class("card")
-
-        # Focus shape
-        shape_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=20)
-        shape_lbl = Gtk.Label(label="Focus Shape:")
-        shape_lbl.add_css_class("control-label")
-        shape_box.append(shape_lbl)
-
-        self.shape_dropdown = Gtk.DropDown.new_from_strings(["Circle", "Rectangle"])
-        current_shape = self.settings.get("focus", {}).get("shape", "circle")
-        self.shape_dropdown.set_selected(0 if current_shape == "circle" else 1)
-        shape_box.append(self.shape_dropdown)
-        card.append(shape_box)
-
-        # Zone mode
-        zone_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=20)
-        zone_lbl = Gtk.Label(label="Zone Mode:")
-        zone_lbl.add_css_class("control-label")
-        zone_box.append(zone_lbl)
-
-        self.zone_dropdown = Gtk.DropDown.new_from_strings(
-            ["Small Sharp (Foveal 1-2° focus)", "Large Soft (Macular ~5° soft falloff)"]
-        )
-        current_zone = self.settings.get("focus", {}).get("zone_mode", "small_sharp")
-        self.zone_dropdown.set_selected(0 if current_zone == "small_sharp" else 1)
-        zone_box.append(self.zone_dropdown)
-        card.append(zone_box)
-
-        # Focus size slider
         size_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        current_size = self.settings.get("focus", {}).get("size", 120)
-
-        self.size_val_lbl = Gtk.Label(
-            label=f"Focus Radius / Height: {int(current_size)} px"
-        )
-        self.size_val_lbl.add_css_class("control-label")
-        self.size_val_lbl.set_halign(Gtk.Align.START)
+        self.size_val_lbl = _label("", "control-label")
         size_box.append(self.size_val_lbl)
-
         self.size_scale = Gtk.Scale.new_with_range(
-            Gtk.Orientation.HORIZONTAL, 60, 300, 10
-        )
-        self.size_scale.set_value(float(current_size))
-        self.size_scale.set_hexpand(True)
-        self.size_scale.connect("value-changed", self._on_size_changed)
+            Gtk.Orientation.HORIZONTAL, config.FOCUS_SIZE_MIN, config.FOCUS_SIZE_MAX, 10)
+        self.size_scale.set_value(float(f.get("size", config.DEFAULT_FOCUS_SIZE)))
+        self.size_scale.connect("value-changed", lambda s: self._update_size_label())
+        self.auto_size_switch.connect("notify::active", lambda *a: self._update_size_label())
         size_box.append(self.size_scale)
         card.append(size_box)
-
+        self._update_size_label()
         page.append(card)
-        self.notebook.append_page(page, Gtk.Label(label="Focus"))
+        self.notebook.append_page(scroller, Gtk.Label(label="Clear Zone"))
 
-    def _on_size_changed(self, scale):
-        val = int(scale.get_value())
-        self.size_val_lbl.set_label(f"Focus Radius / Height: {val} px")
+    def _recommended_size(self):
+        try:
+            from core.calibration import CalibrationProfile
 
-    # ── Blur Tab ──────────────────────────────────────────────────────────────
-    def _build_blur_tab(self):
-        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
-        page.add_css_class("tab-content")
+            return CalibrationProfile.load().recommended_focus_size()
+        except Exception:
+            return None
 
-        title = Gtk.Label(label="Blur & Motion Smoothing")
-        title.add_css_class("section-title")
-        title.set_halign(Gtk.Align.START)
-        page.append(title)
+    def _update_size_label(self):
+        auto = self.auto_size_switch.get_active() and self._recommended_size()
+        self.size_scale.set_sensitive(not auto)
+        self.inner_scale.set_sensitive(not auto)
+        val = int(self.size_scale.get_value())
+        self.size_val_lbl.set_label(
+            f"Manual size: {val} px" + ("  (ignored while automatic sizing is on)" if auto else ""))
 
-        desc = Gtk.Label(
-            label="Adjust background obscurity and Kalman gaze smoothing filter presets."
-        )
-        desc.add_css_class("section-desc")
-        desc.set_halign(Gtk.Align.START)
-        page.append(desc)
-
-        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
-        card.add_css_class("card")
-
-        # Blur intensity
-        blur_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=20)
-        blur_lbl = Gtk.Label(label="Blur Intensity:")
-        blur_lbl.add_css_class("control-label")
-        blur_box.append(blur_lbl)
-
-        self.blur_dropdown = Gtk.DropDown.new_from_strings(
-            [
-                "Low (21px kernel — subtle privacy)",
-                "Medium (41px kernel — recommended balance)",
-                "High (71px kernel — maximum security)",
-            ]
-        )
-        current_blur = self.settings.get("blur", {}).get("intensity", "medium")
-        blur_idx = {"low": 0, "medium": 1, "high": 2}.get(current_blur, 1)
-        self.blur_dropdown.set_selected(blur_idx)
-        blur_box.append(self.blur_dropdown)
-        card.append(blur_box)
-
-        # Smoothing level
-        smooth_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=20)
-        smooth_lbl = Gtk.Label(label="Smoothing Filter:")
-        smooth_lbl.add_css_class("control-label")
-        smooth_box.append(smooth_lbl)
-
-        self.smooth_dropdown = Gtk.DropDown.new_from_strings(
-            [
-                "Low (Fastest response, slight saccadic jitter)",
-                "Medium (Balanced responsiveness and stability)",
-                "High (Ultra-smooth fixation, slight tracking latency)",
-            ]
-        )
-        current_smooth = self.settings.get("blur", {}).get("smoothing", "medium")
-        smooth_idx = {"low": 0, "medium": 1, "high": 2}.get(current_smooth, 1)
-        self.smooth_dropdown.set_selected(smooth_idx)
-        smooth_box.append(self.smooth_dropdown)
-        card.append(smooth_box)
-
+    # ── Privacy ───────────────────────────────────────────────────────────
+    def _build_privacy_tab(self):
+        scroller, page = _page("Privacy & Smoothing",
+                               "How strongly the masked area is hidden, and how the clear zone "
+                               "follows your eyes.")
+        card = _card()
+        self.blur_dropdown = _dropdown(
+            [("low", "Low — 90% opaque (faint outlines visible)"),
+             ("medium", "Medium — 97.5% opaque (recommended)"),
+             ("high", "High — fully opaque")],
+            self.settings["blur"].get("intensity", "medium"))
+        card.append(_row("Mask strength", self.blur_dropdown,
+                         "Bright text on dark themes can stay legible below 97% opacity."))
+        self.smooth_dropdown = _dropdown(
+            [("low", "Light — fastest response"),
+             ("medium", "Balanced (recommended)"),
+             ("high", "Heavy — steadiest, slight lag")],
+            self.settings["blur"].get("smoothing", "medium"))
+        card.append(_row("Gaze smoothing", self.smooth_dropdown,
+                         "Adaptive filter: steady while you fixate, fast during eye jumps."))
+        self.topbar_switch = _switch(self.settings["overlay"].get("reveal_top_bar", True))
+        card.append(_row("Keep the GNOME top bar visible", self.topbar_switch,
+                         "Lets you reach the clock, tray icon and menus at any time."))
         page.append(card)
-        self.notebook.append_page(page, Gtk.Label(label="Blur & Filter"))
+        self.notebook.append_page(scroller, Gtk.Label(label="Privacy"))
 
-    # ── Security & Modes Tab ──────────────────────────────────────────────────
+    # ── Modes ─────────────────────────────────────────────────────────────
     def _build_modes_tab(self):
-        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
-        page.add_css_class("tab-content")
-
-        title = Gtk.Label(label="Privacy Modes & Security")
-        title.add_css_class("section-title")
-        title.set_halign(Gtk.Align.START)
-        page.append(title)
-
-        desc = Gtk.Label(
-            label="Configure automated security triggers for bystanders, absence, and reading."
-        )
-        desc.add_css_class("section-desc")
-        desc.set_halign(Gtk.Align.START)
-        page.append(desc)
-
-        # Multi-face
-        mf_card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
-        mf_card.add_css_class("card")
-        mf_info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        mf_lbl = Gtk.Label(label="Multi-Face Security (Shoulder-Surfing Protection)")
-        mf_lbl.add_css_class("control-label")
-        mf_lbl.set_halign(Gtk.Align.START)
-        mf_desc = Gtk.Label(
-            label="Immediately applies full screen blur when more than one face is visible."
-        )
-        mf_desc.add_css_class("hint-label")
-        mf_desc.set_halign(Gtk.Align.START)
-        mf_info.append(mf_lbl)
-        mf_info.append(mf_desc)
-        mf_info.set_hexpand(True)
-        mf_card.append(mf_info)
-
-        self.mf_switch = Gtk.Switch()
-        self.mf_switch.set_active(
-            self.settings.get("security", {}).get("multi_face", True)
-        )
-        self.mf_switch.set_valign(Gtk.Align.CENTER)
-        mf_card.append(self.mf_switch)
-        page.append(mf_card)
-
-        # Boss Mode
-        boss_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        boss_card.add_css_class("card")
-        boss_head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
-        boss_info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        boss_lbl = Gtk.Label(label="Boss Mode (Absence Protection)")
-        boss_lbl.add_css_class("control-label")
-        boss_lbl.set_halign(Gtk.Align.START)
-        boss_desc = Gtk.Label(
-            label="Fully obscures display when your face leaves the camera frame."
-        )
-        boss_desc.add_css_class("hint-label")
-        boss_desc.set_halign(Gtk.Align.START)
-        boss_info.append(boss_lbl)
-        boss_info.append(boss_desc)
-        boss_info.set_hexpand(True)
-        boss_head.append(boss_info)
-
-        self.boss_switch = Gtk.Switch()
-        self.boss_switch.set_active(
-            self.settings.get("boss_mode", {}).get("enabled", True)
-        )
-        self.boss_switch.set_valign(Gtk.Align.CENTER)
-        boss_head.append(self.boss_switch)
-        boss_card.append(boss_head)
-
-        grace_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
-        grace_lbl = Gtk.Label(label="Grace Period:")
-        grace_lbl.add_css_class("control-label")
-        grace_box.append(grace_lbl)
-
-        self.grace_dropdown = Gtk.DropDown.new_from_strings(
-            ["0 seconds (instant)", "3 seconds (default)", "5 seconds"]
-        )
-        grace_sec = self.settings.get("boss_mode", {}).get("grace_seconds", 3)
-        grace_idx = {0: 0, 3: 1, 5: 2}.get(grace_sec, 1)
-        self.grace_dropdown.set_selected(grace_idx)
-        grace_box.append(self.grace_dropdown)
-        boss_card.append(grace_box)
-        page.append(boss_card)
-
-        # Reading Mode
-        rm_card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
-        rm_card.add_css_class("card")
-        rm_info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        rm_lbl = Gtk.Label(label="Reading Mode (Horizontal Sweep Auto-Detection)")
-        rm_lbl.add_css_class("control-label")
-        rm_lbl.set_halign(Gtk.Align.START)
-        rm_desc = Gtk.Label(
-            label="Transforms circular focus into a wide horizontal line reading strip."
-        )
-        rm_desc.add_css_class("hint-label")
-        rm_desc.set_halign(Gtk.Align.START)
-        rm_info.append(rm_lbl)
-        rm_info.append(rm_desc)
-        rm_info.set_hexpand(True)
-        rm_card.append(rm_info)
-
-        self.rm_switch = Gtk.Switch()
-        self.rm_switch.set_active(
-            self.settings.get("reading_mode", {}).get("enabled", False)
-        )
-        self.rm_switch.set_valign(Gtk.Align.CENTER)
-        rm_card.append(self.rm_switch)
-        page.append(rm_card)
-
-        self.notebook.append_page(page, Gtk.Label(label="Modes & Security"))
-
-    # ── Profile Tab ───────────────────────────────────────────────────────────
-    def _build_profile_tab(self):
-        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
-        page.add_css_class("tab-content")
-
-        title = Gtk.Label(label="Calibration Profile")
-        title.add_css_class("section-title")
-        title.set_halign(Gtk.Align.START)
-        page.append(title)
-
-        desc = Gtk.Label(
-            label="Information and management for your active calibration profile."
-        )
-        desc.add_css_class("section-desc")
-        desc.set_halign(Gtk.Align.START)
-        page.append(desc)
-
-        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        card.add_css_class("card")
-
-        self.profile_info_lbl = Gtk.Label()
-        self.profile_info_lbl.set_halign(Gtk.Align.START)
-        self._refresh_profile_info()
-        card.append(self.profile_info_lbl)
-
-        btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-
-        del_btn = Gtk.Button(label="Delete Profile")
-        del_btn.add_css_class("btn-danger")
-        del_btn.connect("clicked", self._on_delete_profile)
-        btn_row.append(del_btn)
-
-        recal_btn = Gtk.Button(label="Recalibrate (Continuous)")
-        recal_btn.add_css_class("btn-primary")
-        recal_btn.connect(
-            "clicked", lambda b: self._launch_script("ui/continuous_calibration_ui.py")
-        )
-        btn_row.append(recal_btn)
-
-        card.append(btn_row)
+        scroller, page = _page("Security & Modes",
+                               "Automatic shields for bystanders and absence, and the reading strip.")
+        card = _card()
+        self.mf_switch = _switch(self.settings["security"].get("multi_face", True))
+        card.append(_row("Bystander shield", self.mf_switch,
+                         "Secures every screen when a second person is clearly visible to the camera."))
         page.append(card)
 
-        self.notebook.append_page(page, Gtk.Label(label="Profile"))
+        card = _card()
+        bm = self.settings["boss_mode"]
+        self.boss_switch = _switch(bm.get("enabled", True))
+        card.append(_row("Boss Mode (absence shield)", self.boss_switch,
+                         "Secures every screen when you leave the camera's view."))
+        self.grace_dropdown = _dropdown([(0, "Immediately"), (3, "After 3 seconds"),
+                                         (5, "After 5 seconds"), (10, "After 10 seconds")],
+                                        int(bm.get("grace_seconds", 3)))
+        card.append(_row("Grace period", self.grace_dropdown))
+        page.append(card)
+
+        card = _card()
+        rm = self.settings["reading_mode"]
+        self.rm_auto_switch = _switch(rm.get("auto_detect", True))
+        card.append(_row("Detect reading automatically", self.rm_auto_switch,
+                         "Switches to a full-width line strip while your eyes sweep along text."))
+        self.rm_switch = _switch(rm.get("enabled", False))
+        card.append(_row("Always use the reading strip", self.rm_switch))
+        self.strip_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 60, 400, 10)
+        self.strip_scale.set_value(float(rm.get("strip_height", config.READING_MODE_STRIP_HEIGHT_DEFAULT)))
+        self.strip_scale.set_size_request(260, -1)
+        card.append(_row("Strip height (px)", self.strip_scale))
+        page.append(card)
+        self.notebook.append_page(scroller, Gtk.Label(label="Modes"))
+
+    # ── Profile ───────────────────────────────────────────────────────────
+    def _build_profile_tab(self):
+        scroller, page = _page("Calibration Profile", "Your current calibration and its measured accuracy.")
+        card = _card()
+        self.profile_info_lbl = _label("", wrap=True)
+        self.profile_info_lbl.set_selectable(True)
+        card.append(self.profile_info_lbl)
+        btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        recal = Gtk.Button(label="Recalibrate")
+        recal.add_css_class("btn-primary")
+        recal.connect("clicked", lambda b: self._launch_script("ui/continuous_calibration_ui.py"))
+        btns.append(recal)
+        delete = Gtk.Button(label="Delete profile")
+        delete.add_css_class("btn-danger")
+        delete.connect("clicked", self._on_delete_profile)
+        btns.append(delete)
+        card.append(btns)
+        page.append(card)
+        self._refresh_profile_info()
+        self.notebook.append_page(scroller, Gtk.Label(label="Profile"))
 
     def _refresh_profile_info(self):
-        prof_path = config.DEFAULT_PROFILE_FILE
-        if prof_path.exists():
-            try:
-                with open(prof_path, "r") as f:
-                    p = json.load(f)
-                res = p.get("screen_resolution", [1920, 1080])
-                created = p.get("created", "Unknown")[:19].replace("T", " ")
-                cam = p.get("camera_position", {})
-                cx, cy = cam.get("x", 0.5), cam.get("y", 0.0)
-                text = (
-                    f"Status: Active Profile Loaded\n"
-                    f"Path: {prof_path}\n"
-                    f"Resolution: {res[0]}x{res[1]}\n"
-                    f"Camera Alignment: X={cx:.2f}, Y={cy:.2f}\n"
-                    f"Created: {created}\n"
-                    f"Version: {p.get('version', 3)}"
-                )
-            except Exception as e:
-                text = f"Error reading profile: {e}"
-        else:
-            text = "Status: No profile found. Run calibration to generate one."
-        self.profile_info_lbl.set_label(text)
+        from core.calibration import CalibrationProfile, ProfileError
+
+        path = config.DEFAULT_PROFILE_FILE
+        try:
+            p = CalibrationProfile.load(path)
+        except ProfileError as e:
+            self.profile_info_lbl.set_label(f"No usable profile: {e}")
+            return
+        q = p.quality or {}
+        mons = ", ".join(f"{m.connector} ({m.width}×{m.height} at {m.x},{m.y})" for m in p.layout.monitors)
+        err = q.get("mean_error")
+        lines = [
+            f"Created: {p.created.replace('T', ' ')}",
+            f"Monitors (display settings): {mons}",
+            f"Physical arrangement: {p.arrangement.describe()}",
+            f"Training samples: {p.n_samples}",
+            f"Quality: {q.get('label', 'not measured')}"
+            + (f" — average error {err:.0f}px, 90% within {q.get('p90_error', 0):.0f}px" if err else ""),
+            f"Recommended clear zone: {q.get('recommended_focus_size', '—')}px",
+            f"File: {path}",
+        ]
+        self.profile_info_lbl.set_label("\n".join(lines))
 
     def _on_delete_profile(self, btn):
-        prof_path = config.DEFAULT_PROFILE_FILE
-        if prof_path.exists():
-            try:
-                prof_path.unlink()
-                self._refresh_profile_info()
-                self.status_lbl.set_label("Profile deleted. Calibration required.")
-            except Exception as e:
-                self.status_lbl.set_label(f"Error deleting profile: {e}")
+        if config.DEFAULT_PROFILE_FILE.exists():
+            config.DEFAULT_PROFILE_FILE.unlink()
+            send_ipc_command("RELOAD_PROFILE")
+        self._refresh_profile_info()
+        self.status_lbl.set_label("Profile deleted — calibration required.")
 
-    # ── Hotkeys Tab ───────────────────────────────────────────────────────────
+    # ── Hotkeys ───────────────────────────────────────────────────────────
     def _build_hotkeys_tab(self):
-        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
-        page.add_css_class("tab-content")
+        from hotkeys import hotkeys as hk
 
-        title = Gtk.Label(label="Global Keyboard Shortcuts")
-        title.add_css_class("section-title")
-        title.set_halign(Gtk.Align.START)
-        page.append(title)
-
-        desc = Gtk.Label(
-            label="Control GazeGuard from anywhere on your desktop via global hotkeys."
-        )
-        desc.add_css_class("section-desc")
-        desc.set_halign(Gtk.Align.START)
-        page.append(desc)
-
-        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        card.add_css_class("card")
-
-        hotkeys = self.settings.get("hotkeys", config.DEFAULT_HOTKEYS)
-        labels = [
-            (
-                "Toggle GazeGuard Overlay",
-                hotkeys.get("toggle_gazeguard", "ctrl+shift+g"),
-            ),
-            (
-                "Emergency Immediate Unblur",
-                hotkeys.get("emergency_unblur", "ctrl+shift+space"),
-            ),
-            ("Pause Gaze Tracking (10 min)", hotkeys.get("pause_10m", "ctrl+shift+p")),
-            (
-                "Toggle Reading Strip Mode",
-                hotkeys.get("toggle_reading_mode", "ctrl+shift+r"),
-            ),
-            (
-                "Toggle Boss Mode Absence Guard",
-                hotkeys.get("toggle_boss_mode", "ctrl+shift+b"),
-            ),
-        ]
-
-        for name, key in labels:
-            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
-            row.set_margin_top(4)
-            row.set_margin_bottom(4)
-
-            lbl = Gtk.Label(label=name)
-            lbl.add_css_class("control-label")
-            lbl.set_halign(Gtk.Align.START)
-            lbl.set_hexpand(True)
-            row.append(lbl)
-
-            badge = Gtk.Label(label=key.upper())
-            badge.add_css_class("badge-hotkey")
-            row.append(badge)
-
-            card.append(row)
-
+        scroller, page = _page("Keyboard Shortcuts",
+                               "Global shortcuts are registered as GNOME custom shortcuts, so they "
+                               "work in every app on Wayland and X11. Format: <Control><Shift>g")
+        card = _card()
+        self.hotkey_entries = {}
+        current = self.settings.get("hotkeys", config.DEFAULT_HOTKEYS)
+        for key, (_, label) in hk.ACTIONS.items():
+            entry = Gtk.Entry()
+            entry.set_text(hk.to_gnome_accel(current.get(key, config.DEFAULT_HOTKEYS[key])) or "")
+            entry.set_width_chars(24)
+            entry.add_css_class("badge-hotkey")
+            self.hotkey_entries[key] = entry
+            card.append(_row(label.replace("GazeGuard: ", "").capitalize(), entry))
         page.append(card)
-        self.notebook.append_page(page, Gtk.Label(label="Hotkeys"))
 
-    # ── Bottom Action Bar ─────────────────────────────────────────────────────
+        card = _card()
+        btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        reg = Gtk.Button(label="Save & register with GNOME")
+        reg.add_css_class("btn-primary")
+        reg.connect("clicked", self._on_register_hotkeys)
+        btns.append(reg)
+        rem = Gtk.Button(label="Remove from GNOME")
+        rem.add_css_class("btn-secondary")
+        rem.connect("clicked", self._on_remove_hotkeys)
+        btns.append(rem)
+        card.append(btns)
+        self.hotkey_status = _label("", "hint-label", wrap=True)
+        card.append(self.hotkey_status)
+        page.append(card)
+        self._refresh_hotkey_status()
+        self.notebook.append_page(scroller, Gtk.Label(label="Hotkeys"))
+
+    def _collect_hotkeys(self):
+        from hotkeys import hotkeys as hk
+
+        out, bad = {}, []
+        for key, entry in self.hotkey_entries.items():
+            g = hk.to_gnome_accel(entry.get_text())
+            if g:
+                out[key] = g
+            else:
+                bad.append(key)
+        return out, bad
+
+    def _refresh_hotkey_status(self):
+        from hotkeys import hotkeys as hk
+
+        if not hk.gnome_available():
+            self.hotkey_status.set_label("GNOME custom shortcuts are not available on this desktop. "
+                                         "Use `ctl.py` with your desktop's shortcut settings instead.")
+            return
+        inst = hk.installed_bindings()
+        self.hotkey_status.set_label(
+            f"{len(inst)} GazeGuard shortcut(s) registered with GNOME." if inst
+            else "Not registered with GNOME yet.")
+
+    def _on_register_hotkeys(self, btn):
+        from hotkeys import hotkeys as hk
+
+        binds, bad = self._collect_hotkeys()
+        self.settings["hotkeys"] = binds
+        save_settings(self.settings, notify_overlay=False)
+        installed, conflicts = hk.install(binds)
+        msgs = [f"Registered {len(installed)} shortcut(s)."]
+        msgs += [f"Skipped {k}: already used by {v}." for k, v in conflicts.items()]
+        msgs += [f"Invalid shortcut for {k}." for k in bad]
+        self._refresh_hotkey_status()
+        self.hotkey_status.set_label(" ".join(msgs))
+
+    def _on_remove_hotkeys(self, btn):
+        from hotkeys import hotkeys as hk
+
+        n = hk.uninstall()
+        self.hotkey_status.set_label(f"Removed {n} GazeGuard shortcut(s) from GNOME.")
+
+    # ── Bottom bar ────────────────────────────────────────────────────────
     def _build_bottom_bar(self, main_box):
         bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        bar.set_margin_start(24)
-        bar.set_margin_end(24)
+        for side in ("start", "end"):
+            getattr(bar, f"set_margin_{side}")(24)
         bar.set_margin_top(12)
         bar.set_margin_bottom(16)
-
-        self.status_lbl = Gtk.Label(label="")
-        self.status_lbl.add_css_class("status-msg")
+        self.status_lbl = _label("", "status-msg")
         self.status_lbl.set_hexpand(True)
-        self.status_lbl.set_halign(Gtk.Align.START)
         bar.append(self.status_lbl)
-
-        reset_btn = Gtk.Button(label="Reset Defaults")
-        reset_btn.add_css_class("btn-secondary")
-        reset_btn.connect("clicked", self._on_reset_defaults)
-        bar.append(reset_btn)
-
-        save_btn = Gtk.Button(label="Save Changes")
-        save_btn.add_css_class("btn-primary")
-        save_btn.connect("clicked", self._on_save_clicked)
-        bar.append(save_btn)
-
+        reset = Gtk.Button(label="Reset defaults")
+        reset.add_css_class("btn-secondary")
+        reset.connect("clicked", self._on_reset_defaults)
+        bar.append(reset)
+        save = Gtk.Button(label="Save changes")
+        save.add_css_class("btn-primary")
+        save.connect("clicked", self._on_save_clicked)
+        bar.append(save)
         main_box.append(bar)
 
     def _on_save_clicked(self, btn):
-        # Camera
-        cam_idx = self.cam_dropdown.get_selected()
-        if 0 <= cam_idx < len(self.cameras):
-            self.settings["camera"]["device"] = self.cameras[cam_idx]["node"]
-
-        # Focus
-        self.settings["focus"]["shape"] = (
-            "circle" if self.shape_dropdown.get_selected() == 0 else "rectangle"
-        )
-        self.settings["focus"]["zone_mode"] = (
-            "small_sharp" if self.zone_dropdown.get_selected() == 0 else "large_soft"
-        )
-        self.settings["focus"]["size"] = int(self.size_scale.get_value())
-
-        # Blur
-        b_idx = self.blur_dropdown.get_selected()
-        self.settings["blur"]["intensity"] = ["low", "medium", "high"][b_idx]
-        s_idx = self.smooth_dropdown.get_selected()
-        self.settings["blur"]["smoothing"] = ["low", "medium", "high"][s_idx]
-
-        # Security & Modes
-        self.settings["security"]["multi_face"] = self.mf_switch.get_active()
-        self.settings["boss_mode"]["enabled"] = self.boss_switch.get_active()
-        g_idx = self.grace_dropdown.get_selected()
-        self.settings["boss_mode"]["grace_seconds"] = [0, 3, 5][g_idx]
-        self.settings["reading_mode"]["enabled"] = self.rm_switch.get_active()
-
-        # Save & Notify
-        if save_settings(self.settings, notify_overlay=True):
-            self.status_lbl.set_label("Settings saved & live overlay updated!")
-            self._refresh_profile_info()
-            GLib.timeout_add_seconds(3, lambda: self.status_lbl.set_label("") or False)
+        s = self.settings
+        s["camera"]["device"] = _dd_value(self.cam_dropdown)
+        s["camera"]["full_frame_rate"] = self.fps_switch.get_active()
+        new_arr = _dd_value(self.arr_dropdown)
+        arr_changed = new_arr != s["calibration"].get("arrangement", "auto")
+        s["calibration"]["arrangement"] = new_arr
+        s["focus"]["shape"] = _dd_value(self.shape_dropdown)
+        s["focus"]["zone_mode"] = _dd_value(self.zone_dropdown)
+        s["focus"]["size"] = int(self.size_scale.get_value())
+        s["focus"]["auto_size"] = self.auto_size_switch.get_active()
+        s["focus"]["inner_radius"] = int(self.inner_scale.get_value())
+        s["focus"]["fade"] = int(self.fade_scale.get_value())
+        s["overlay"]["style"] = _dd_value(self.style_dropdown)
+        s["blur"]["intensity"] = _dd_value(self.blur_dropdown)
+        s["blur"]["smoothing"] = _dd_value(self.smooth_dropdown)
+        s["overlay"]["reveal_top_bar"] = self.topbar_switch.get_active()
+        s["security"]["multi_face"] = self.mf_switch.get_active()
+        s["boss_mode"]["enabled"] = self.boss_switch.get_active()
+        s["boss_mode"]["grace_seconds"] = _dd_value(self.grace_dropdown)
+        s["reading_mode"]["auto_detect"] = self.rm_auto_switch.get_active()
+        s["reading_mode"]["enabled"] = self.rm_switch.get_active()
+        s["reading_mode"]["strip_height"] = int(self.strip_scale.get_value())
+        binds, _bad = self._collect_hotkeys()
+        s["hotkeys"].update(binds)
+        if save_settings(s, notify_overlay=True):
+            self.status_lbl.set_label(
+                "Saved. Recalibrate to apply the new monitor arrangement." if arr_changed
+                else "Saved — the running overlay has been updated.")
+            GLib.timeout_add_seconds(4, lambda: self.status_lbl.set_label("") or False)
         else:
             self.status_lbl.set_label("Failed to save settings.")
 
     def _on_reset_defaults(self, btn):
-        self.settings = json.loads(json.dumps(DEFAULT_SETTINGS))
-        save_settings(self.settings, notify_overlay=True)
-        self.status_lbl.set_label("Reset to default settings.")
-        # Reload values into controls
-        self.cam_dropdown.set_selected(0)
-        self.shape_dropdown.set_selected(0)
-        self.zone_dropdown.set_selected(0)
-        self.size_scale.set_value(120)
-        self.blur_dropdown.set_selected(1)
-        self.smooth_dropdown.set_selected(1)
-        self.mf_switch.set_active(True)
-        self.boss_switch.set_active(True)
-        self.grace_dropdown.set_selected(1)
-        self.rm_switch.set_active(False)
+        save_settings(json.loads(json.dumps(DEFAULT_SETTINGS)), notify_overlay=True)
+        self.status_lbl.set_label("Defaults restored.")
+        win = SettingsWindow(application=self.get_application())
+        win.present()
+        self.destroy()
 
     def _launch_script(self, rel_path):
-        script_path = str(config.BASE_DIR / rel_path)
-        python_bin = sys.executable
-        subprocess.Popen([python_bin, script_path])
+        subprocess.Popen([sys.executable, str(config.BASE_DIR / rel_path)], start_new_session=True)
 
 
 def main():
     app = Gtk.Application(application_id="com.gazeguard.settings")
     app.connect("activate", lambda a: SettingsWindow(application=a).present())
-    app.run(sys.argv)
+    app.run([sys.argv[0]])
 
 
 if __name__ == "__main__":

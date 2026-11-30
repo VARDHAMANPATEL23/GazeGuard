@@ -12,7 +12,6 @@ from core.settings_manager import (
     DEFAULT_SETTINGS,
     get_setting,
     load_settings,
-    save_settings,
     update_setting,
 )
 
@@ -20,9 +19,35 @@ from core.settings_manager import (
 def test_settings_load_defaults(tmp_path):
     test_file = tmp_path / "settings.json"
     settings = load_settings(filepath=test_file)
-    assert settings["focus"]["size"] == 120
+    assert settings["focus"]["size"] == DEFAULT_SETTINGS["focus"]["size"]
     assert settings["blur"]["intensity"] == "medium"
     assert test_file.exists()
+
+
+def test_load_does_not_rewrite_file(tmp_path):
+    test_file = tmp_path / "settings.json"
+    load_settings(filepath=test_file)
+    before = test_file.stat().st_mtime_ns
+    time.sleep(0.01)
+    load_settings(filepath=test_file)
+    assert test_file.stat().st_mtime_ns == before
+
+
+def test_missing_keys_are_filled_and_user_values_kept(tmp_path):
+    import json
+
+    test_file = tmp_path / "settings.json"
+    test_file.write_text(json.dumps({"focus": {"size": 222}}))
+    s = load_settings(filepath=test_file)
+    assert s["focus"]["size"] == 222
+    assert s["focus"]["shape"] == DEFAULT_SETTINGS["focus"]["shape"]
+    assert "boss_mode" in json.loads(test_file.read_text())
+
+
+def test_corrupt_file_falls_back_to_defaults(tmp_path):
+    test_file = tmp_path / "settings.json"
+    test_file.write_text("{not json")
+    assert load_settings(filepath=test_file)["blur"]["intensity"] == "medium"
 
 
 def test_settings_update_and_get(tmp_path):

@@ -1,17 +1,16 @@
-import os
-import sys
 import json
-import glob
+import sys
 from pathlib import Path
 
 import gi
 gi.require_version('Gtk', '4.0')
-from gi.repository import Gtk, Gdk, GLib, Pango
+from gi.repository import Gdk, Gtk
 import cairo
 
 # Ensure we can import config
-sys.path.append(str(Path(__file__).parent.parent))
+sys.path.insert(0, str(Path(__file__).parent.parent))
 import config
+from utils.camera import get_real_cameras
 
 CSS = b"""
 window {
@@ -106,7 +105,7 @@ class SetupScreen(Gtk.ApplicationWindow):
         cam_box.set_halign(Gtk.Align.CENTER)
         cam_label = Gtk.Label(label="Select Camera Device:")
         
-        self.devices = self.get_real_cameras()
+        self.devices = get_real_cameras()
         display_names = [d['display'] for d in self.devices]
         
         self.cam_dropdown = Gtk.DropDown.new_from_strings(display_names)
@@ -161,27 +160,6 @@ class SetupScreen(Gtk.ApplicationWindow):
         btn_box.append(self.confirm_btn)
         
         vbox.append(btn_box)
-
-    def get_real_cameras(self):
-        cameras = []
-        seen_names = set()
-        for path in sorted(glob.glob('/sys/class/video4linux/video*')):
-            dev_node = "/dev/" + os.path.basename(path)
-            try:
-                with open(os.path.join(path, 'name'), 'r') as f:
-                    name = f.read().strip()
-                if "Metadata" in name or "Processing" in name:
-                    continue
-                if name not in seen_names:
-                    seen_names.add(name)
-                    cameras.append({"node": dev_node, "display": f"{name} ({dev_node})"})
-            except Exception:
-                if "/dev/video" not in seen_names:
-                    cameras.append({"node": dev_node, "display": dev_node})
-                    seen_names.add("/dev/video")
-        if not cameras:
-            cameras.append({"node": "/dev/video0", "display": "No cameras found (Default: /dev/video0)"})
-        return cameras
 
     def on_draw_screen(self, area, cr, width, height):
         padding = 40
@@ -312,6 +290,10 @@ class SetupScreen(Gtk.ApplicationWindow):
         with open(config.CAMERA_FILE, 'w') as f:
             json.dump(data, f, indent=4)
             
+        # Keep settings.json in sync — the engine reads the device from there first.
+        from core.settings_manager import update_setting
+        update_setting("camera.device", cam_device, notify_overlay=False)
+
         print(f"Saved camera config: {data}")
         self.close()
 

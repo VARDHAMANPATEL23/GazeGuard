@@ -1,85 +1,66 @@
-"""
-Unit tests for GazeSmoother (Kalman filter wrapper).
-Run: python -m pytest tests/test_smoother.py -v
-"""
-import sys
-from pathlib import Path
-sys.path.append(str(Path(__file__).parent.parent))
+"""Velocity-adaptive (One Euro) gaze smoother."""
 
-import pytest
 import numpy as np
+
 from core.smoother import GazeSmoother
 
-def test_first_output_near_input():
-    """First update should seed the filter and return near the input point."""
-    s = GazeSmoother("medium")
-    x, y = s.update(500, 300)
-    assert abs(x - 500) < 50
-    assert abs(y - 300) < 50
 
-def test_smooth_output_stays_bounded():
-    """Feeding consistent input should keep output within a tight range."""
+def test_first_output_equals_input():
+    assert GazeSmoother("medium").update(500, 300) == (500, 300)
+
+
+def test_steady_input_stays_put():
     s = GazeSmoother("medium")
     for _ in range(30):
-        s.update(960, 540)
-    x, y = s.update(960, 540)
-    assert abs(x - 960) < 20
-    assert abs(y - 540) < 20
+        x, y = s.update(960, 540)
+    assert abs(x - 960) < 1 and abs(y - 540) < 1
 
-def test_jitter_dampened():
-    """Alternating input should produce output with less variance than input."""
-    s = GazeSmoother("low")
-    outputs = []
-    for i in range(60):
-        jittered_x = 960 + (30 if i % 2 == 0 else -30)
-        ox, _ = s.update(jittered_x, 540)
-        outputs.append(ox)
 
-    output_std = np.std(outputs[10:])  # skip warm-up frames
-    assert output_std < 30, f"Expected jitter suppression, got std={output_std:.1f}"
+def test_fixation_jitter_suppressed():
+    rng = np.random.default_rng(0)
+    for level in ("low", "medium", "high"):
+        s = GazeSmoother(level)
+        raw = 960 + rng.normal(0, 25, 120)
+        out = [s.update(x, 540)[0] for x in raw]
+        assert np.std(out[20:]) < np.std(raw[20:]) * 0.6, level
+
 
 def test_high_smoothing_lags_more_than_low():
-    """High process noise should respond faster than low process noise."""
-    high = GazeSmoother("high")
-    low  = GazeSmoother("low")
-
-    # Seed both at (0, 0)
+    high, low = GazeSmoother("high"), GazeSmoother("low")
     for _ in range(20):
         high.update(0, 0)
         low.update(0, 0)
-
-    # Step to (500, 500) and see who catches up faster after 10 frames
-    for _ in range(10):
+    for _ in range(3):
         hx, _ = high.update(500, 0)
         lx, _ = low.update(500, 0)
+    assert abs(lx - 500) < abs(hx - 500)
 
-    # High-noise filter should be closer to target (500) than low-noise filter
-    assert abs(hx - 500) < abs(lx - 500), (
-        f"High-noise filter ({hx:.1f}) should be closer to 500 than low-noise ({lx:.1f})"
-    )
+
+def test_saccade_reaches_target_quickly():
+    s = GazeSmoother("medium")
+    for _ in range(20):
+        s.update(200, 500)
+    for _ in range(8):  # ~270 ms at 30 fps
+        x, _ = s.update(1600, 500)
+    assert abs(x - 1600) < 100
+
+
+def test_timestamps_supported():
+    s = GazeSmoother("medium")
+    t = 0.0
+    for _ in range(10):
+        t += 0.066  # 15 fps camera
+        x, y = s.update(800, 400, t)
+    assert np.isfinite(x) and abs(x - 800) < 1
+
 
 def test_reset_reinitializes_filter():
-    """After reset, the filter should behave as if freshly created."""
     s = GazeSmoother("medium")
     for _ in range(30):
         s.update(100, 100)
-
     s.reset()
+    assert s.update(900, 700) == (900, 700)
 
-    # After reset, seeding at a very different location should stick quickly
-    x, y = s.update(900, 700)
-    assert abs(x - 900) < 50
-    assert abs(y - 700) < 50
-
-def test_all_presets_produce_output():
-    """All three presets should run without error and return finite values."""
-    for level in ["low", "medium", "high"]:
-        s = GazeSmoother(level)
-        x, y = s.update(640, 360)
-        assert np.isfinite(x) and np.isfinite(y), f"Preset '{level}' returned non-finite value"
 
 def test_unknown_preset_falls_back_to_medium():
-    """An unknown smoothing level should silently fall back to medium."""
-    s = GazeSmoother("ultra")  # invalid key
-    x, y = s.update(100, 100)
-    assert np.isfinite(x) and np.isfinite(y)
+    assert GazeSmoother("ultra").level == "medium"
